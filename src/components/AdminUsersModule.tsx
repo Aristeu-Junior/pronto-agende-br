@@ -15,6 +15,10 @@ interface AccountRow {
   business_name: string | null;
   slug: string | null;
   appointments_count: number;
+  full_name?: string;
+  phone?: string;
+  city?: string;
+  barbers_range?: string;
 }
 
 const STATUS_LABEL: Record<AccountStatus, string> = {
@@ -153,6 +157,26 @@ export const AdminUsersModule: React.FC<{ currentUserId: string; onPendingCount?
                     {r.slug ? ` · /reserva/${r.slug}` : ''}
                     {r.status === 'ACTIVE' ? ` · ${r.appointments_count} agendamentos` : ''}
                   </p>
+                  {(r.full_name || r.phone || r.city) && (
+                    <p className="truncate text-xs text-stone-400">
+                      {[r.full_name, r.city, r.barbers_range ? `${r.barbers_range} barbeiro(s)` : '']
+                        .filter(Boolean)
+                        .join(' · ')}
+                      {r.phone && (
+                        <>
+                          {' · '}
+                          <a
+                            href={`https://wa.me/55${r.phone}`}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="font-semibold text-amber-700 hover:text-amber-800"
+                          >
+                            {r.phone}
+                          </a>
+                        </>
+                      )}
+                    </p>
+                  )}
                 </div>
                 {!isMe && (
                   <div className="flex shrink-0 gap-2">

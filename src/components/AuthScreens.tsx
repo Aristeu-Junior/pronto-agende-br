@@ -7,6 +7,7 @@ import { BusinessConfig } from '../types';
 import { LegalLinks } from './LegalPages';
 import TurnstileWidget, { TurnstileHandle } from './TurnstileWidget';
 import { TURNSTILE_SITE_KEY } from '../config/turnstile';
+import { formatPhoneBR, isValidPhoneBR } from '../utils/validators';
 
 const field =
   'w-full rounded-xl border border-stone-800 bg-stone-950 px-3.5 py-3 text-sm text-stone-100 focus:border-amber-500 focus:outline-none';
@@ -51,11 +52,54 @@ export const AuthScreen: React.FC<{ initialMode?: 'login' | 'signup' }> = ({
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [shopName, setShopName] = useState('');
+  const [fullName, setFullName] = useState('');
+  const [phone, setPhone] = useState('');
+  const [city, setCity] = useState('');
+  const [barbers, setBarbers] = useState('1');
+  const [acceptTerms, setAcceptTerms] = useState(false);
+  const [verifyEmail, setVerifyEmail] = useState<string | null>(null);
+  const [otp, setOtp] = useState('');
+  const [cooldown, setCooldown] = useState(0);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [info, setInfo] = useState('');
   const [captcha, setCaptcha] = useState<string | null>(null);
   const captchaRef = useRef<TurnstileHandle>(null);
+
+  useEffect(() => {
+    if (cooldown <= 0) return;
+    const t = window.setTimeout(() => setCooldown((c) => c - 1), 1000);
+    return () => window.clearTimeout(t);
+  }, [cooldown]);
+
+  const confirmCode = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!verifyEmail) return;
+    setError('');
+    setBusy(true);
+    const { error: err } = await supabase.auth.verifyOtp({ email: verifyEmail, token: otp.trim(), type: 'signup' });
+    setBusy(false);
+    if (err) return setError('Código incorreto ou expirado. Confira o e-mail ou peça um novo código.');
+    // sessão criada: o App troca de tela sozinho
+  };
+
+  const resendCode = async () => {
+    if (!verifyEmail || cooldown > 0) return;
+    if (TURNSTILE_SITE_KEY && !captcha) return setError('Aguarde a verificação de segurança terminar e tente de novo.');
+    setError('');
+    setInfo('');
+    setBusy(true);
+    const { error: err } = await supabase.auth.resend({
+      type: 'signup',
+      email: verifyEmail,
+      options: { captchaToken: captcha ?? undefined },
+    });
+    captchaRef.current?.reset();
+    setBusy(false);
+    if (err) return setError(friendlyError(err.message));
+    setCooldown(60);
+    setInfo('Enviamos um novo código. Confira também o spam.');
+  };
 
   useEffect(() => {
     setMode(initialMode);
@@ -84,7 +128,13 @@ export const AuthScreen: React.FC<{ initialMode?: 'login' | 'signup' }> = ({
       return;
     }
     if (password.length < 8) return setError('A senha precisa ter pelo menos 8 caracteres.');
-    if (mode === 'signup' && shopName.trim().length < 2) return setError('Digite o nome da barbearia.');
+    if (mode === 'signup') {
+      if (fullName.trim().split(/\s+/).filter(Boolean).length < 2) return setError('Digite seu nome completo (nome e sobrenome).');
+      if (shopName.trim().length < 2) return setError('Digite o nome da barbearia.');
+      if (!isValidPhoneBR(phone)) return setError('Digite um WhatsApp válido, com DDD.');
+      if (city.trim().length < 2) return setError('Digite a cidade da barbearia.');
+      if (!acceptTerms) return setError('Aceite os Termos de Uso e a Política de Privacidade para continuar.');
+    }
     setBusy(true);
     try {
       if (mode === 'login') {
@@ -94,11 +144,23 @@ export const AuthScreen: React.FC<{ initialMode?: 'login' | 'signup' }> = ({
         const { data, error: err } = await supabase.auth.signUp({
           email: cleanEmail,
           password,
-          options: { data: { display_name: shopName.trim().slice(0, 80) }, captchaToken },
+          options: {
+            data: {
+              display_name: shopName.trim().slice(0, 80),
+              full_name: fullName.trim().slice(0, 100),
+              phone: phone.replace(/\D/g, '').slice(0, 11),
+              city: city.trim().slice(0, 80),
+              barbers,
+              terms_accepted_at: new Date().toISOString(),
+            },
+            captchaToken,
+          },
         });
         if (err) throw err;
         if (!data.session) {
-          setInfo('Conta criada. Se o e-mail precisar de confirmação, peça a liberação ao administrador.');
+          setOtp('');
+          setCooldown(60);
+          setVerifyEmail(cleanEmail);
         }
       }
     } catch (err) {
@@ -108,6 +170,68 @@ export const AuthScreen: React.FC<{ initialMode?: 'login' | 'signup' }> = ({
       setBusy(false);
     }
   };
+
+  if (verifyEmail) {
+    return (
+      <Shell title="Confirme seu e-mail" subtitle={verifyEmail}>
+        <form onSubmit={confirmCode} className="space-y-3.5">
+          <p className="text-sm text-stone-300">
+            Enviamos um código de 6 dígitos para o seu e-mail. Digite abaixo para ativar sua conta e começar o teste
+            grátis.
+          </p>
+          <input
+            className={`${field} text-center font-mono text-lg tracking-widest`}
+            inputMode="numeric"
+            autoComplete="one-time-code"
+            maxLength={6}
+            autoFocus
+            value={otp}
+            onChange={(e) => setOtp(e.target.value.replace(/\D/g, ''))}
+            placeholder="000000"
+          />
+          <TurnstileWidget
+            key="verify"
+            ref={captchaRef}
+            onToken={setCaptcha}
+            onUnavailable={() => setError('Não foi possível carregar a verificação de segurança. Recarregue a página.')}
+          />
+          {error && (
+            <p role="alert" className="text-xs font-medium text-rose-700">
+              {error}
+            </p>
+          )}
+          {info && <p className="text-xs font-medium text-emerald-700">{info}</p>}
+          <button
+            type="submit"
+            disabled={otp.length !== 6 || busy}
+            className="w-full rounded-xl bg-amber-500 py-3 text-sm font-bold text-stone-950 hover:bg-amber-600 disabled:opacity-50 cursor-pointer"
+          >
+            {busy ? 'Verificando…' : 'Confirmar e entrar'}
+          </button>
+          <button
+            type="button"
+            onClick={resendCode}
+            disabled={busy || cooldown > 0}
+            className="w-full text-center text-xs font-semibold text-amber-700 hover:text-amber-800 disabled:text-stone-400 cursor-pointer"
+          >
+            {cooldown > 0 ? `Reenviar código em ${cooldown}s` : 'Reenviar código'}
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setVerifyEmail(null);
+              setMode('login');
+              setError('');
+              setInfo('');
+            }}
+            className="w-full text-center text-xs font-semibold text-stone-400 cursor-pointer"
+          >
+            Errei o e-mail ou já tenho conta
+          </button>
+        </form>
+      </Shell>
+    );
+  }
 
   return (
     <Shell
@@ -119,16 +243,28 @@ export const AuthScreen: React.FC<{ initialMode?: 'login' | 'signup' }> = ({
     >
       <form onSubmit={submit} className="space-y-3.5" noValidate>
         {mode === 'signup' && (
-          <label className="block">
-            <span className="mb-1 block text-xs font-semibold text-stone-300">Nome da barbearia</span>
-            <input
-              className={field}
-              value={shopName}
-              onChange={(e) => setShopName(e.target.value)}
-              autoComplete="organization"
-              placeholder="Ex.: Barbearia Dom Pedro"
-            />
-          </label>
+          <>
+            <label className="block">
+              <span className="mb-1 block text-xs font-semibold text-stone-300">Nome completo</span>
+              <input
+                className={field}
+                value={fullName}
+                onChange={(e) => setFullName(e.target.value)}
+                autoComplete="name"
+                placeholder="Seu nome e sobrenome"
+              />
+            </label>
+            <label className="block">
+              <span className="mb-1 block text-xs font-semibold text-stone-300">Nome da barbearia</span>
+              <input
+                className={field}
+                value={shopName}
+                onChange={(e) => setShopName(e.target.value)}
+                autoComplete="organization"
+                placeholder="Ex.: Barbearia Dom Pedro"
+              />
+            </label>
+          </>
         )}
         <label className="block">
           <span className="mb-1 block text-xs font-semibold text-stone-300">E-mail</span>
@@ -141,6 +277,42 @@ export const AuthScreen: React.FC<{ initialMode?: 'login' | 'signup' }> = ({
             placeholder="voce@email.com"
           />
         </label>
+        {mode === 'signup' && (
+          <>
+            <label className="block">
+              <span className="mb-1 block text-xs font-semibold text-stone-300">WhatsApp (com DDD)</span>
+              <input
+                className={field}
+                type="tel"
+                inputMode="tel"
+                value={phone}
+                onChange={(e) => setPhone(formatPhoneBR(e.target.value))}
+                autoComplete="tel-national"
+                placeholder="(11) 99999-9999"
+              />
+            </label>
+            <div className="grid grid-cols-2 gap-3">
+              <label className="block">
+                <span className="mb-1 block text-xs font-semibold text-stone-300">Cidade</span>
+                <input
+                  className={field}
+                  value={city}
+                  onChange={(e) => setCity(e.target.value)}
+                  autoComplete="address-level2"
+                  placeholder="Sua cidade"
+                />
+              </label>
+              <label className="block">
+                <span className="mb-1 block text-xs font-semibold text-stone-300">Barbeiros</span>
+                <select className={field} value={barbers} onChange={(e) => setBarbers(e.target.value)}>
+                  <option value="1">Só eu</option>
+                  <option value="2-4">2 a 4</option>
+                  <option value="5+">5 ou mais</option>
+                </select>
+              </label>
+            </div>
+          </>
+        )}
         {mode !== 'forgot' && (
         <label className="block">
           <span className="mb-1 block text-xs font-semibold text-stone-300">Senha</span>
@@ -153,6 +325,27 @@ export const AuthScreen: React.FC<{ initialMode?: 'login' | 'signup' }> = ({
             placeholder="Mínimo 8 caracteres"
           />
         </label>
+        )}
+        {mode === 'signup' && (
+          <label className="flex items-start gap-2 text-[11px] text-stone-300">
+            <input
+              type="checkbox"
+              checked={acceptTerms}
+              onChange={(e) => setAcceptTerms(e.target.checked)}
+              className="mt-0.5 h-4 w-4 shrink-0 accent-amber-500"
+            />
+            <span>
+              Li e aceito os{' '}
+              <a href="#/termos" target="_blank" rel="noopener noreferrer" className="font-semibold text-amber-700 underline">
+                Termos de Uso
+              </a>{' '}
+              e a{' '}
+              <a href="#/privacidade" target="_blank" rel="noopener noreferrer" className="font-semibold text-amber-700 underline">
+                Política de Privacidade
+              </a>
+              .
+            </span>
+          </label>
         )}
         <TurnstileWidget
           key={mode}
@@ -171,7 +364,7 @@ export const AuthScreen: React.FC<{ initialMode?: 'login' | 'signup' }> = ({
           disabled={busy}
           className="w-full rounded-xl bg-amber-500 py-3 text-sm font-bold text-stone-950 hover:bg-amber-600 disabled:opacity-50 cursor-pointer"
         >
-          {busy ? 'Aguarde…' : mode === 'login' ? 'Entrar' : mode === 'signup' ? 'Criar conta' : 'Enviar link'}
+          {busy ? 'Aguarde…' : mode === 'login' ? 'Entrar' : mode === 'signup' ? 'Criar conta e receber código' : 'Enviar link'}
         </button>
       </form>
       <button
@@ -200,8 +393,7 @@ export const AuthScreen: React.FC<{ initialMode?: 'login' | 'signup' }> = ({
       )}
       {mode === 'signup' && (
         <p className="mt-3 text-center text-[11px] text-stone-400">
-          Depois de criar a conta, o acesso ao sistema é liberado pelo administrador. Ao criar a conta, você aceita os
-          Termos de Uso e a Política de Privacidade.
+          Vamos enviar um código de 6 dígitos para o seu e-mail para confirmar a conta.
         </p>
       )}
       <LegalLinks className="mt-4" />
