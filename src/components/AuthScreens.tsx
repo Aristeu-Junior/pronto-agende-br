@@ -2,6 +2,7 @@ import ThemeToggle from './ThemeToggle';
 import React, { useEffect, useRef, useState } from 'react';
 import { Scissors, SignOut } from '@phosphor-icons/react';
 import { friendlyError, supabase } from '../lib/supabase';
+import { recoveryGuard } from '../lib/recoveryGuard';
 import { createBusinessWithDefaults, slugify } from '../lib/cloud';
 import { BusinessConfig } from '../types';
 import { LegalLinks } from './LegalPages';
@@ -62,9 +63,22 @@ export const AuthScreen: React.FC<{ initialMode?: 'login' | 'signup' }> = ({
   const [cooldown, setCooldown] = useState(0);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  const [info, setInfo] = useState('');
+  const [info, setInfo] = useState(() => {
+    try {
+      if (sessionStorage.getItem('pa-pw-changed')) {
+        sessionStorage.removeItem('pa-pw-changed');
+        return 'Senha alterada. Entre com a nova senha.';
+      }
+    } catch {
+      /* ignora */
+    }
+    return '';
+  });
+  const [resetEmail, setResetEmail] = useState<string | null>(null);
+  const [resetCode, setResetCode] = useState('');
   const [captcha, setCaptcha] = useState<string | null>(null);
   const captchaRef = useRef<TurnstileHandle>(null);
+  const firstRender = useRef(true);
 
   useEffect(() => {
     if (cooldown <= 0) return;
@@ -102,10 +116,49 @@ export const AuthScreen: React.FC<{ initialMode?: 'login' | 'signup' }> = ({
   };
 
   useEffect(() => {
+    if (firstRender.current) {
+      firstRender.current = false;
+      return;
+    }
     setMode(initialMode);
     setError('');
     setInfo('');
   }, [initialMode]);
+
+  /** Passo 2 da recuperação: confere o código do e-mail. A sessão criada abre só a tela "Nova senha". */
+  const confirmReset = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!resetEmail) return;
+    setError('');
+    setInfo('');
+    setBusy(true);
+    recoveryGuard.begin();
+    const { error: err } = await supabase.auth.verifyOtp({ email: resetEmail, token: resetCode.trim(), type: 'recovery' });
+    if (err) {
+      recoveryGuard.end();
+      setBusy(false);
+      return setError('Código incorreto ou expirado. Confira o e-mail ou peça um novo código.');
+    }
+    // sessão de recuperação criada: o app troca para a tela "Nova senha" sozinho
+    setBusy(false);
+  };
+
+  const resendReset = async () => {
+    if (!resetEmail || cooldown > 0) return;
+    if (TURNSTILE_SITE_KEY && !captcha) return setError('Aguarde a verificação de segurança terminar e tente de novo.');
+    setError('');
+    setInfo('');
+    setBusy(true);
+    const { error: err } = await supabase.auth.resetPasswordForEmail(resetEmail, {
+      redirectTo: `${window.location.origin}${window.location.pathname}`,
+      captchaToken: captcha ?? undefined,
+    });
+    captchaRef.current?.reset();
+    setBusy(false);
+    if (err && /rate|captcha/i.test(err.message)) return setError(friendlyError(err.message));
+    setCooldown(60);
+    setInfo('Se esse e-mail tiver uma conta, enviamos um novo código. Confira também o spam.');
+  };
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -117,14 +170,17 @@ export const AuthScreen: React.FC<{ initialMode?: 'login' | 'signup' }> = ({
     const captchaToken = captcha ?? undefined;
     if (mode === 'forgot') {
       setBusy(true);
-      await supabase.auth.resetPasswordForEmail(cleanEmail, {
+      const { error: resetErr } = await supabase.auth.resetPasswordForEmail(cleanEmail, {
         redirectTo: `${window.location.origin}${window.location.pathname}`,
         captchaToken,
       });
       captchaRef.current?.reset();
       setBusy(false);
-      // mesma resposta exista ou não a conta: não revela quem é cliente
-      setInfo('Se esse e-mail tiver uma conta, enviaremos um link para criar uma nova senha. Confira também o spam.');
+      // só erros de limite/captcha aparecem; o resto responde igual exista ou não a conta (não revela quem é cliente)
+      if (resetErr && /rate|captcha/i.test(resetErr.message)) return setError(friendlyError(resetErr.message));
+      setResetCode('');
+      setCooldown(60);
+      setResetEmail(cleanEmail);
       return;
     }
     if (password.length < 8) return setError('A senha precisa ter pelo menos 8 caracteres.');
@@ -227,6 +283,68 @@ export const AuthScreen: React.FC<{ initialMode?: 'login' | 'signup' }> = ({
             className="w-full text-center text-xs font-semibold text-stone-400 cursor-pointer"
           >
             Errei o e-mail ou já tenho conta
+          </button>
+        </form>
+      </Shell>
+    );
+  }
+
+  if (resetEmail) {
+    return (
+      <Shell title="Recuperar senha" subtitle={resetEmail}>
+        <form onSubmit={confirmReset} className="space-y-3.5">
+          <p className="text-sm text-stone-300">
+            Se esse e-mail tiver uma conta, enviamos um código de 6 dígitos. Digite abaixo para criar uma nova senha.
+          </p>
+          <input
+            className={`${field} text-center font-mono text-lg tracking-widest`}
+            inputMode="numeric"
+            autoComplete="one-time-code"
+            maxLength={6}
+            autoFocus
+            value={resetCode}
+            onChange={(e) => setResetCode(e.target.value.replace(/\D/g, ''))}
+            placeholder="000000"
+          />
+          <TurnstileWidget
+            key="reset"
+            ref={captchaRef}
+            onToken={setCaptcha}
+            onUnavailable={() => setError('Não foi possível carregar a verificação de segurança. Recarregue a página.')}
+          />
+          {error && (
+            <p role="alert" className="text-xs font-medium text-rose-700">
+              {error}
+            </p>
+          )}
+          {info && <p className="text-xs font-medium text-emerald-700">{info}</p>}
+          <button
+            type="submit"
+            disabled={resetCode.length !== 6 || busy}
+            className="w-full rounded-xl bg-amber-500 py-3 text-sm font-bold text-stone-950 hover:bg-amber-600 disabled:opacity-50 cursor-pointer"
+          >
+            {busy ? 'Verificando…' : 'Continuar'}
+          </button>
+          <button
+            type="button"
+            onClick={resendReset}
+            disabled={busy || cooldown > 0}
+            className="w-full text-center text-xs font-semibold text-amber-700 hover:text-amber-800 disabled:text-stone-400 cursor-pointer"
+          >
+            {cooldown > 0 ? `Reenviar código em ${cooldown}s` : 'Reenviar código'}
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setResetEmail(null);
+              setResetCode('');
+              setMode('login');
+              setError('');
+              setInfo('');
+            }}
+            className="w-full text-center text-xs font-semibold text-stone-400 cursor-pointer"
+          >
+            Errei o e-mail ou voltar ao login
           </button>
         </form>
       </Shell>
@@ -364,7 +482,7 @@ export const AuthScreen: React.FC<{ initialMode?: 'login' | 'signup' }> = ({
           disabled={busy}
           className="w-full rounded-xl bg-amber-500 py-3 text-sm font-bold text-stone-950 hover:bg-amber-600 disabled:opacity-50 cursor-pointer"
         >
-          {busy ? 'Aguarde…' : mode === 'login' ? 'Entrar' : mode === 'signup' ? 'Criar conta e receber código' : 'Enviar link'}
+          {busy ? 'Aguarde…' : mode === 'login' ? 'Entrar' : mode === 'signup' ? 'Criar conta e receber código' : 'Enviar código'}
         </button>
       </form>
       <button
@@ -565,22 +683,79 @@ export const MfaChallengeScreen: React.FC<{ onDone: () => void; onSignOut: () =>
   );
 };
 
+/**
+ * Tela "Nova senha" da recuperação. Enquanto ela estiver aberta, a sessão de recuperação não abre o painel.
+ * Contas com verificação em duas etapas precisam também do código do aplicativo autenticador.
+ * Ao salvar, todas as sessões da conta são encerradas e a pessoa entra de novo com a senha nova.
+ */
 export const ResetPasswordScreen: React.FC<{ onDone: () => void }> = ({ onDone }) => {
   const [pw1, setPw1] = useState('');
   const [pw2, setPw2] = useState('');
+  const [totp, setTotp] = useState('');
+  const [needsMfa, setNeedsMfa] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+
+  useEffect(() => {
+    let alive = true;
+    void supabase.auth.mfa.getAuthenticatorAssuranceLevel().then(({ data }) => {
+      if (alive && data && data.nextLevel === 'aal2' && data.currentLevel !== 'aal2') setNeedsMfa(true);
+    });
+    return () => {
+      alive = false;
+    };
+  }, []);
+
+  const finish = async (message: string) => {
+    recoveryGuard.end();
+    try {
+      sessionStorage.setItem('pa-pw-changed', message);
+    } catch {
+      /* ignora */
+    }
+    await supabase.auth.signOut(); // encerra todas as sessões da conta (escopo global)
+    window.location.hash = '#/entrar';
+    onDone();
+  };
+
+  const cancel = async () => {
+    recoveryGuard.end();
+    await supabase.auth.signOut();
+    window.location.hash = '#/entrar';
+    onDone();
+  };
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (pw1.length < 8) return setError('A senha precisa ter pelo menos 8 caracteres.');
     if (pw1 !== pw2) return setError('As duas senhas não são iguais.');
+    if (needsMfa && totp.trim().length !== 6) return setError('Digite o código de 6 dígitos do aplicativo autenticador.');
     setBusy(true);
     setError('');
+    if (needsMfa) {
+      const { data: factors, error: listErr } = await supabase.auth.mfa.listFactors();
+      const factor = factors?.totp?.[0];
+      if (listErr || !factor) {
+        setBusy(false);
+        return setError('Não foi possível carregar a verificação em duas etapas. Tente de novo.');
+      }
+      const { error: mfaErr } = await supabase.auth.mfa.challengeAndVerify({ factorId: factor.id, code: totp.trim() });
+      if (mfaErr) {
+        setBusy(false);
+        return setError('Código do aplicativo incorreto ou expirado. Confira e tente de novo.');
+      }
+    }
     const { error: err } = await supabase.auth.updateUser({ password: pw1 });
+    if (err) {
+      setBusy(false);
+      if (/aal2/i.test(err.message)) {
+        setNeedsMfa(true);
+        return setError('Esta conta tem verificação em duas etapas. Digite também o código do aplicativo autenticador.');
+      }
+      return setError(friendlyError(err.message));
+    }
+    await finish('1');
     setBusy(false);
-    if (err) return setError(friendlyError(err.message));
-    onDone();
   };
 
   return (
@@ -588,13 +763,30 @@ export const ResetPasswordScreen: React.FC<{ onDone: () => void }> = ({ onDone }
       <form onSubmit={submit} className="space-y-3.5" noValidate>
         <input className={field} type="password" autoComplete="new-password" placeholder="Nova senha (mínimo 8 caracteres)" value={pw1} onChange={(e) => setPw1(e.target.value)} />
         <input className={field} type="password" autoComplete="new-password" placeholder="Repita a nova senha" value={pw2} onChange={(e) => setPw2(e.target.value)} />
+        {needsMfa && (
+          <label className="block">
+            <span className="mb-1 block text-xs font-semibold text-stone-300">Código do aplicativo autenticador</span>
+            <input
+              className={`${field} text-center font-mono text-lg tracking-widest`}
+              inputMode="numeric"
+              autoComplete="one-time-code"
+              maxLength={6}
+              value={totp}
+              onChange={(e) => setTotp(e.target.value.replace(/\D/g, ''))}
+              placeholder="000000"
+            />
+          </label>
+        )}
         {error && (
           <p role="alert" className="text-xs font-medium text-rose-700">
             {error}
           </p>
         )}
-        <button type="submit" disabled={busy} className="w-full rounded-xl bg-amber-500 py-3 text-sm font-bold text-stone-950 disabled:opacity-50 cursor-pointer">
+        <button type="submit" disabled={busy} className="w-full rounded-xl bg-amber-500 py-3 text-sm font-bold text-stone-950 hover:bg-amber-600 disabled:opacity-50 cursor-pointer">
           {busy ? 'Salvando…' : 'Salvar nova senha'}
+        </button>
+        <button type="button" onClick={() => void cancel()} disabled={busy} className="w-full text-center text-xs font-semibold text-stone-400 cursor-pointer">
+          Cancelar
         </button>
       </form>
     </Shell>

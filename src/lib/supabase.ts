@@ -1,4 +1,5 @@
 import { createClient } from '@supabase/supabase-js';
+import { recoveryGuard } from './recoveryGuard';
 
 /**
  * Projeto Supabase "pronto-agende-br".
@@ -9,6 +10,10 @@ export const SUPABASE_URL = 'https://nifyfpjpjzrjvebjfftm.supabase.co';
 export const SUPABASE_ANON_KEY =
   'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Im5pZnlmcGpwanpyanZlYmpmZnRtIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTQ1MDc5MTIsImV4cCI6MjExMDA4MzkxMn0.wKWplMs_w4wliWcoC2jVvIe5NsJ69U3f-KonbOsFit4';
 
+// O Supabase apaga o "type=recovery" da URL assim que lê o link. Por isso o link de recuperação é
+// anotado ANTES de criar o cliente: sem isso o app perde a informação e abre o painel direto.
+if (typeof window !== 'undefined' && /type=recovery/i.test(window.location.hash)) recoveryGuard.begin();
+
 export const supabase = createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
   auth: {
     persistSession: true,
@@ -17,6 +22,12 @@ export const supabase = createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
     storageKey: 'pronto_agende_br_auth',
   },
 });
+
+// Recuperação abandonada (aba fechada antes de salvar a senha nova): encerra a sessão que sobrou.
+if (recoveryGuard.isStale()) {
+  recoveryGuard.end();
+  void supabase.auth.signOut();
+}
 
 /** Traduz erros do servidor (funções do banco) para mensagens claras. */
 export function friendlyError(message: string | undefined | null): string {

@@ -33,6 +33,7 @@ import { buildIntroSteps, buildPageSteps } from './config/tourSteps';
 import { sanitizeUserText } from './utils/security';
 import { servicesSpan } from './utils/schedule';
 import { friendlyError, supabase } from './lib/supabase';
+import { recoveryGuard } from './lib/recoveryGuard';
 import {
   Profile,
   appointmentToRow,
@@ -160,6 +161,7 @@ export function App() {
 
   if (
     isAuthCallbackHash(hash) ||
+    recoveryGuard.isActive() ||
     hash === '#/app' ||
     hash === '#/entrar' ||
     hash === '#/login' ||
@@ -180,17 +182,32 @@ function OwnerGate({ initialAuthMode = 'login' }: { initialAuthMode?: 'login' | 
   const [profile, setProfile] = useState<Profile | null>(null);
   const [business, setBusiness] = useState<BusinessConfig | null | undefined>(undefined);
   const [loadError, setLoadError] = useState('');
-  const [recovery, setRecovery] = useState(false);
+  // Quem chega pelo link de recuperação cai direto na tela "Nova senha", sem depender de captar o evento a tempo.
+  // (anotado em lib/supabase.ts antes de o Supabase apagar o "type=recovery" da URL)
+  const [recovery, setRecovery] = useState(() => recoveryGuard.isActive());
   const [mfaState, setMfaState] = useState<'checking' | 'needed' | 'ok'>('checking');
 
   useEffect(() => {
-    supabase.auth.getSession().then(({ data }) => setSession(data.session));
-    const { data: sub } = supabase.auth.onAuthStateChange((event, s) => {
-      setSession(s);
-      if (event === 'PASSWORD_RECOVERY') setRecovery(true);
+    let alive = true;
+    supabase.auth.getSession().then(({ data }) => {
+      if (alive) setSession(data.session);
     });
-    return () => sub.subscription.unsubscribe();
+    const { data: sub } = supabase.auth.onAuthStateChange((event, s) => {
+      if (event === 'PASSWORD_RECOVERY' || recoveryGuard.isActive()) {
+        recoveryGuard.begin();
+        setRecovery(true);
+      }
+      setSession(s);
+    });
+    return () => {
+      alive = false;
+      sub.subscription.unsubscribe();
+    };
   }, []);
+
+  useEffect(() => {
+    if (recovery) recoveryGuard.begin();
+  }, [recovery]);
 
   const userId = session?.user.id;
 
