@@ -202,7 +202,8 @@ export const AuthScreen: React.FC<{ initialMode?: 'login' | 'signup' }> = ({
       if (!isValidPhoneBR(phone)) return setError('Digite um WhatsApp válido, com DDD.');
       if (city.trim().length < 2) return setError('Digite a cidade da barbearia.');
       if (neighborhood.trim().length < 2) return setError('Digite o bairro da barbearia.');
-      if (!/^[a-z0-9._]{2,30}$/.test(cleanInstagram(instagram))) return setError('Digite o @ do Instagram da barbearia (só letras, números, ponto e sublinhado).');
+      if (cleanInstagram(instagram) && !/^[a-z0-9._]{2,30}$/.test(cleanInstagram(instagram)))
+        return setError('O @ do Instagram só pode ter letras, números, ponto e sublinhado. Se a barbearia não tem Instagram, deixe em branco.');
       if (!acceptTerms) return setError('Aceite os Termos de Uso e a Política de Privacidade para continuar.');
     }
     setBusy(true);
@@ -437,7 +438,7 @@ export const AuthScreen: React.FC<{ initialMode?: 'login' | 'signup' }> = ({
                 />
               </label>
               <label className="block">
-                <span className="mb-1 block text-xs font-semibold text-stone-300">Instagram</span>
+                <span className="mb-1 block text-xs font-semibold text-stone-300">Instagram (opcional)</span>
                 <input
                   className={field}
                   value={instagram}

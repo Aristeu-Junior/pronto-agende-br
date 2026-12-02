@@ -162,7 +162,7 @@ export const AdminUsersModule: React.FC<{ currentUserId: string; onPendingCount?
             />
           </label>
           <span className="text-stone-400">
-            Só libera se tiver Instagram, bairro, WhatsApp com DDD, e-mail comum e contato não repetido. O resto fica na fila.
+            Só libera se tiver Instagram, bairro, WhatsApp com DDD, e-mail comum e contato não repetido. Sem Instagram ou qualquer outro item fora do padrão, vai para a fila manual.
           </span>
         </div>
       )}
