@@ -193,6 +193,9 @@ export interface Profile {
   status: AccountStatus;
   is_admin: boolean;
   created_at: string;
+  trial_requested_at?: string | null;
+  trial_used?: boolean;
+  access_until?: string | null;
 }
 
 export async function fetchProfile(userId: string): Promise<Profile | null> {

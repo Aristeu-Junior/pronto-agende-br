@@ -56,6 +56,7 @@ import {
 } from './lib/cloud';
 import { AuthScreen, MfaChallengeScreen, OnboardingScreen, ResetPasswordScreen, WaitingScreen } from './components/AuthScreens';
 import { LandingPage } from './components/LandingPage';
+import { PlansOverlay, TrialBanner, TrialEndedScreen } from './components/UpgradePlans';
 
 const GuidedTour = lazy(() => import('./components/GuidedTour'));
 const SupportModule = lazy(() => import('./components/SupportModule').then((m) => ({ default: m.SupportModule })));
@@ -283,11 +284,16 @@ function OwnerGate({ initialAuthMode = 'login' }: { initialAuthMode?: 'login' | 
       </main>
     );
   if (!profile) return <main className="p-10 text-center text-sm text-stone-400">Carregando…</main>;
+  const trialExpired =
+    profile.status === 'ACTIVE' && !!profile.access_until && new Date(profile.access_until).getTime() <= Date.now();
+  if (trialExpired) return <TrialEndedScreen email={profile.email} onSignOut={signOut} />;
   if (profile.status !== 'ACTIVE')
     return (
       <WaitingScreen
         email={profile.email}
         suspended={profile.status === 'SUSPENDED'}
+        trialRequested={!!profile.trial_requested_at}
+        trialUsed={!!profile.trial_used}
         onRefresh={() => void refresh()}
         onSignOut={signOut}
       />
@@ -332,6 +338,12 @@ function Dashboard({
   const [pendingCheckoutAppointmentId, setPendingCheckoutAppointmentId] = useState<string | null>(null);
   const [editingHeaderName, setEditingHeaderName] = useState(false);
   const [pendingAccounts, setPendingAccounts] = useState(0);
+  const [showPlans, setShowPlans] = useState(false);
+  const trialDaysLeft = useMemo(() => {
+    if (profile.is_admin || !profile.access_until) return null;
+    const ms = new Date(profile.access_until).getTime() - Date.now();
+    return ms > 0 ? Math.ceil(ms / 86_400_000) : null;
+  }, [profile.is_admin, profile.access_until]);
   const [openTickets, setOpenTickets] = useState(0);
   const [adminView, setAdminView] = useState<'ACCOUNTS' | 'TICKETS'>('ACCOUNTS');
   const [syncError, setSyncError] = useState('');
@@ -935,6 +947,8 @@ function Dashboard({
       )}
 
       <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 pt-6">
+        {trialDaysLeft !== null && <TrialBanner daysLeft={trialDaysLeft} onOpenPlans={() => setShowPlans(true)} />}
+        {showPlans && <PlansOverlay onClose={() => setShowPlans(false)} />}
         {syncError && (
           <div role="alert" className="mb-4 flex items-start justify-between gap-3 rounded-xl border border-amber-500/40 bg-amber-950 px-4 py-2.5 text-xs font-medium text-stone-100">
             <span>{syncError}</span>

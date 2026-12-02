@@ -9,6 +9,16 @@ import { LegalLinks } from './LegalPages';
 import TurnstileWidget, { TurnstileHandle } from './TurnstileWidget';
 import { TURNSTILE_SITE_KEY } from '../config/turnstile';
 import { formatPhoneBR, isValidPhoneBR } from '../utils/validators';
+import { buildSalesWhatsAppUrl } from '../config/landing';
+
+/** Aceita "@nome", "nome" ou o link do perfil; devolve só o usuário, minúsculo. */
+const cleanInstagram = (v: string) =>
+  v
+    .trim()
+    .toLowerCase()
+    .replace(/^https?:\/\/(www\.)?instagram\.com\//, '')
+    .replace(/[/?].*$/, '')
+    .replace(/^@/, '');
 
 const field =
   'w-full rounded-xl border border-stone-800 bg-stone-950 px-3.5 py-3 text-sm text-stone-100 focus:border-amber-500 focus:outline-none';
@@ -56,6 +66,8 @@ export const AuthScreen: React.FC<{ initialMode?: 'login' | 'signup' }> = ({
   const [fullName, setFullName] = useState('');
   const [phone, setPhone] = useState('');
   const [city, setCity] = useState('');
+  const [neighborhood, setNeighborhood] = useState('');
+  const [instagram, setInstagram] = useState('');
   const [barbers, setBarbers] = useState('1');
   const [acceptTerms, setAcceptTerms] = useState(false);
   const [verifyEmail, setVerifyEmail] = useState<string | null>(null);
@@ -189,6 +201,8 @@ export const AuthScreen: React.FC<{ initialMode?: 'login' | 'signup' }> = ({
       if (shopName.trim().length < 2) return setError('Digite o nome da barbearia.');
       if (!isValidPhoneBR(phone)) return setError('Digite um WhatsApp válido, com DDD.');
       if (city.trim().length < 2) return setError('Digite a cidade da barbearia.');
+      if (neighborhood.trim().length < 2) return setError('Digite o bairro da barbearia.');
+      if (!/^[a-z0-9._]{2,30}$/.test(cleanInstagram(instagram))) return setError('Digite o @ do Instagram da barbearia (só letras, números, ponto e sublinhado).');
       if (!acceptTerms) return setError('Aceite os Termos de Uso e a Política de Privacidade para continuar.');
     }
     setBusy(true);
@@ -206,6 +220,8 @@ export const AuthScreen: React.FC<{ initialMode?: 'login' | 'signup' }> = ({
               full_name: fullName.trim().slice(0, 100),
               phone: phone.replace(/\D/g, '').slice(0, 11),
               city: city.trim().slice(0, 80),
+              neighborhood: neighborhood.trim().slice(0, 80),
+              instagram: cleanInstagram(instagram),
               barbers,
               terms_accepted_at: new Date().toISOString(),
             },
@@ -411,6 +427,29 @@ export const AuthScreen: React.FC<{ initialMode?: 'login' | 'signup' }> = ({
             </label>
             <div className="grid grid-cols-2 gap-3">
               <label className="block">
+                <span className="mb-1 block text-xs font-semibold text-stone-300">Bairro</span>
+                <input
+                  className={field}
+                  value={neighborhood}
+                  onChange={(e) => setNeighborhood(e.target.value)}
+                  autoComplete="address-level3"
+                  placeholder="Bairro da barbearia"
+                />
+              </label>
+              <label className="block">
+                <span className="mb-1 block text-xs font-semibold text-stone-300">Instagram</span>
+                <input
+                  className={field}
+                  value={instagram}
+                  onChange={(e) => setInstagram(e.target.value)}
+                  autoCapitalize="none"
+                  autoCorrect="off"
+                  placeholder="@suabarbearia"
+                />
+              </label>
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <label className="block">
                 <span className="mb-1 block text-xs font-semibold text-stone-300">Cidade</span>
                 <input
                   className={field}
@@ -522,38 +561,93 @@ export const AuthScreen: React.FC<{ initialMode?: 'login' | 'signup' }> = ({
 export const WaitingScreen: React.FC<{
   email: string;
   suspended: boolean;
+  expired?: boolean;
+  trialRequested?: boolean;
+  trialUsed?: boolean;
   onRefresh: () => void;
   onSignOut: () => void;
-}> = ({ email, suspended, onRefresh, onSignOut }) => (
-  <Shell
-    title={suspended ? 'Acesso suspenso' : 'Aguardando liberação'}
-    subtitle={email}
-  >
-    <p className="text-sm text-stone-300">
-      {suspended
-        ? 'O acesso desta conta está suspenso. Fale com o administrador para reativar.'
-        : 'Sua conta foi criada. Assim que o administrador liberar o acesso, você poderá usar o sistema. Isso costuma acontecer depois da confirmação do pagamento.'}
-    </p>
-    <div className="mt-5 flex gap-2">
-      {!suspended && (
-        <button
-          type="button"
-          onClick={onRefresh}
-          className="flex-1 rounded-xl bg-amber-500 py-2.5 text-sm font-bold text-stone-950 cursor-pointer"
-        >
-          Já fui liberado, verificar
-        </button>
+}> = ({ email, suspended, expired = false, trialRequested = false, trialUsed = false, onRefresh, onSignOut }) => {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const canRequest = !suspended && !expired && !trialRequested && !trialUsed;
+
+  const requestTrial = async () => {
+    setBusy(true);
+    setError('');
+    const { error: err } = await supabase.rpc('request_trial');
+    if (err) setError(friendlyError(err.message));
+    else onRefresh();
+    setBusy(false);
+  };
+
+  const title = suspended
+    ? 'Acesso suspenso'
+    : expired
+      ? 'Seu teste terminou'
+      : trialRequested
+        ? 'Teste solicitado'
+        : 'Aguardando liberação';
+  const text = suspended
+    ? 'O acesso desta conta está suspenso. Fale com o administrador para reativar.'
+    : expired
+      ? 'Os 7 dias de teste acabaram e seus dados continuam guardados. Para continuar usando, assine um plano pelo WhatsApp.'
+      : trialRequested
+        ? 'Recebemos o seu pedido de teste grátis de 7 dias. Vamos analisar e liberar em breve. Você pode falar com a gente no WhatsApp para agilizar.'
+        : trialUsed
+          ? 'O teste grátis desta conta já foi usado. Para voltar a usar, assine um plano pelo WhatsApp.'
+          : 'Sua conta foi criada. Peça o teste grátis de 7 dias e nós liberamos o acesso depois de uma conferência rápida.';
+
+  return (
+    <Shell title={title} subtitle={email}>
+      <p className="text-sm text-stone-300">{text}</p>
+      {error && (
+        <p role="alert" className="mt-3 text-xs font-medium text-rose-700">
+          {error}
+        </p>
       )}
-      <button
-        type="button"
-        onClick={onSignOut}
-        className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-stone-800 px-4 py-2.5 text-sm font-semibold text-stone-300 cursor-pointer"
-      >
-        <SignOut className="h-4 w-4" /> Sair
-      </button>
-    </div>
-  </Shell>
-);
+      <div className="mt-5 flex flex-col gap-2">
+        {canRequest && (
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => void requestTrial()}
+            className="w-full rounded-xl bg-amber-500 py-2.5 text-sm font-bold text-stone-950 disabled:opacity-50 cursor-pointer"
+          >
+            {busy ? 'Enviando…' : 'Solicitar teste grátis de 7 dias'}
+          </button>
+        )}
+        {!suspended && (
+          <a
+            href={buildSalesWhatsAppUrl()}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="w-full rounded-xl border border-stone-800 py-2.5 text-center text-sm font-semibold text-stone-300 hover:border-amber-500"
+          >
+            {expired || trialUsed ? 'Assinar pelo WhatsApp' : 'Falar no WhatsApp'}
+          </a>
+        )}
+        <div className="flex gap-2">
+          {!suspended && !expired && (
+            <button
+              type="button"
+              onClick={onRefresh}
+              className="flex-1 rounded-xl border border-stone-800 py-2.5 text-sm font-semibold text-stone-300 cursor-pointer"
+            >
+              Já fui liberado, verificar
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={onSignOut}
+            className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl border border-stone-800 px-4 py-2.5 text-sm font-semibold text-stone-300 cursor-pointer"
+          >
+            <SignOut className="h-4 w-4" /> Sair
+          </button>
+        </div>
+      </div>
+    </Shell>
+  );
+};
 
 export const OnboardingScreen: React.FC<{
   defaultName: string;

@@ -10,7 +10,9 @@ import {
 
 interface LandingPricingSectionProps {
   isAuthenticated?: boolean;
-  loginHref: string;
+  loginHref?: string;
+  /** 'upgrade': usado dentro do app (fim do teste): todo botão abre o WhatsApp e some o convite ao teste. */
+  mode?: 'landing' | 'upgrade';
 }
 
 const brl = (value: number, fractionDigits = 0) =>
@@ -19,7 +21,8 @@ const brl = (value: number, fractionDigits = 0) =>
     maximumFractionDigits: fractionDigits,
   })}`;
 
-export const LandingPricingSection: React.FC<LandingPricingSectionProps> = () => {
+export const LandingPricingSection: React.FC<LandingPricingSectionProps> = ({ mode = 'landing' }) => {
+  const upgrade = mode === 'upgrade';
   // Anual já vem selecionado para o cliente enxergar o melhor preço primeiro.
   const [billingCycle, setBillingCycle] = useState<BillingCycle>('annual');
 
@@ -61,9 +64,10 @@ export const LandingPricingSection: React.FC<LandingPricingSectionProps> = () =>
           const periodLabel = tier === null ? plan.customPeriodLabel : '/mês';
           const annualTier = billingCycle === 'annual' ? plan.annual : null;
 
-          const primaryHref = plan.useWhatsappPrimary
-            ? buildSalesWhatsAppUrl(plan.name, billingCycle)
-            : plan.ctaHref;
+          const primaryHref =
+            plan.useWhatsappPrimary || upgrade
+              ? buildSalesWhatsAppUrl(plan.name, billingCycle)
+              : plan.ctaHref;
           const external = primaryHref.startsWith('http');
 
           return (
@@ -98,7 +102,7 @@ export const LandingPricingSection: React.FC<LandingPricingSectionProps> = () =>
                   )}
                 </div>
                 <ul className="space-y-2.5">
-                  {plan.features.map((feat) => (
+                  {plan.features.filter((feat) => !(upgrade && /gratuito/i.test(feat))).map((feat) => (
                     <li
                       key={feat}
                       className="flex items-start gap-2 text-xs text-stone-200"
@@ -123,7 +127,7 @@ export const LandingPricingSection: React.FC<LandingPricingSectionProps> = () =>
                     : 'border border-stone-800 bg-tint-50 hover:border-amber-500 text-stone-100'
                 }`}
               >
-                <span>{plan.ctaLabel}</span>
+                <span>{upgrade && plan.id !== 'estudio' ? 'Assinar este plano' : plan.ctaLabel}</span>
                 <ArrowRight className="h-4 w-4" weight="bold" />
               </a>
             </div>
@@ -131,18 +135,20 @@ export const LandingPricingSection: React.FC<LandingPricingSectionProps> = () =>
         })}
       </div>
 
-      <div className="flex flex-col sm:flex-row items-center justify-center gap-4 rounded-3xl border border-stone-800 bg-stone-900 px-6 py-5 text-center sm:text-left">
-        <p className="text-sm font-bold text-stone-100">
-          Ainda na dúvida de qual plano escolher?
-        </p>
-        <a
-          href="#/cadastro"
-          className="inline-flex items-center justify-center gap-2 rounded-2xl bg-amber-500 hover:bg-amber-600 px-5 py-3 text-xs font-bold text-stone-950"
-        >
-          <span>{TRIAL_CTA_LABEL}</span>
-          <ArrowRight className="h-4 w-4" weight="bold" />
-        </a>
-      </div>
+      {!upgrade && (
+        <div className="flex flex-col sm:flex-row items-center justify-center gap-4 rounded-3xl border border-stone-800 bg-stone-900 px-6 py-5 text-center sm:text-left">
+          <p className="text-sm font-bold text-stone-100">
+            Ainda na dúvida de qual plano escolher?
+          </p>
+          <a
+            href="#/cadastro"
+            className="inline-flex items-center justify-center gap-2 rounded-2xl bg-amber-500 hover:bg-amber-600 px-5 py-3 text-xs font-bold text-stone-950"
+          >
+            <span>{TRIAL_CTA_LABEL}</span>
+            <ArrowRight className="h-4 w-4" weight="bold" />
+          </a>
+        </div>
+      )}
     </div>
   );
 };
