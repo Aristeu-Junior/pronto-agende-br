@@ -778,5 +778,8 @@ html {
 .lc3d-switch:active:not(:disabled){transform:translateX(-50%) scale(.97)}
 .lc3d-switch svg{width:20px;height:20px}
 @media (prefers-reduced-motion: reduce){.lc3d-switch{transition:none}}
+.lc3d-stage-narrow{margin-bottom:72px;transition:height .35s ease}
+.lc3d-stage-narrow .lc3d-switch{bottom:-60px;width:max-content;white-space:nowrap}
+@media (prefers-reduced-motion: reduce){.lc3d-stage-narrow{transition:none}}
 .lc3d-overlay{position:absolute;left:0;top:0;z-index:10;display:none;transform-origin:0 0;backface-visibility:hidden;-webkit-backface-visibility:hidden}
 .lc3d-overlay-phone{border-radius:34px}

@@ -648,6 +648,8 @@ const AppScreenBody: React.FC<AppScreenBodyProps> = ({
 const LandingDevicesScene = React.lazy(() => import('./LandingDevicesScene'));
 
 const STAGE_RATIO = 0.54;
+// Palco do notebook em telas estreitas: altura proporcional a largura.
+const NARROW_LAPTOP_RATIO = 0.8;
 
 export const LandingCenterStage: React.FC = () => {
   const [activeTab, setActiveTab] = useState<SandboxTab>('AGENDA');
@@ -655,7 +657,9 @@ export const LandingCenterStage: React.FC = () => {
   const laptopOverlay = useRef<HTMLDivElement | null>(null);
   const phoneOverlay = useRef<HTMLDivElement | null>(null);
   const [width, setWidth] = useState(1120);
-  const [device, setDevice] = useState<'laptop' | 'phone'>('laptop');
+  const [device, setDevice] = useState<'laptop' | 'phone'>(() =>
+    typeof window !== 'undefined' && window.innerWidth < 640 ? 'phone' : 'laptop',
+  );
 
   useEffect(() => {
     const el = wrapRef.current;
@@ -666,7 +670,7 @@ export const LandingCenterStage: React.FC = () => {
   }, []);
 
   const narrow = width < 640;
-  const target = narrow ? 'phone' : device;
+  const target = device;
   const other = target === 'laptop' ? 'celular' : 'notebook';
 
   const phoneScreen = (
@@ -749,8 +753,14 @@ export const LandingCenterStage: React.FC = () => {
   return (
     <div ref={wrapRef} className="w-full">
       <div
-        className="lc3d-stage relative mx-auto w-full"
-        style={{ height: narrow ? 640 : Math.max(420, width * STAGE_RATIO) }}
+        className={`lc3d-stage relative mx-auto w-full${narrow ? ' lc3d-stage-narrow' : ''}`}
+        style={{
+          height: narrow
+            ? target === 'phone'
+              ? 640
+              : Math.round(width * NARROW_LAPTOP_RATIO)
+            : Math.max(420, width * STAGE_RATIO),
+        }}
       >
         <p className="lc3d-hint">Teste você mesmo o nosso app: clique dentro da tela</p>
         <Suspense fallback={<div className="lc3d-loading" aria-hidden="true" />}>
@@ -775,17 +785,15 @@ export const LandingCenterStage: React.FC = () => {
         >
           {phoneScreen}
         </div>
-        {!narrow && (
-          <button
-            type="button"
-            className="lc3d-switch"
-            onClick={() => setDevice(target === 'laptop' ? 'phone' : 'laptop')}
-            aria-label={`Trocar para o ${other}`}
-          >
-            {target === 'laptop' ? <DeviceMobile weight="bold" /> : <Laptop weight="bold" />}
-            <span>Ver no {other}</span>
-          </button>
-        )}
+        <button
+          type="button"
+          className="lc3d-switch"
+          onClick={() => setDevice(target === 'laptop' ? 'phone' : 'laptop')}
+          aria-label={`Trocar para o ${other}`}
+        >
+          {target === 'laptop' ? <DeviceMobile weight="bold" /> : <Laptop weight="bold" />}
+          <span>Ver no {other}</span>
+        </button>
       </div>
     </div>
   );

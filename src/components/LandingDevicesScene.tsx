@@ -1,5 +1,5 @@
 import React, { Suspense, useEffect, useMemo, useRef, useState } from 'react';
-import { Canvas, createPortal, useFrame } from '@react-three/fiber';
+import { Canvas, createPortal, useFrame, useThree } from '@react-three/fiber';
 import { ContactShadows, Environment, Lightformer, useGLTF } from '@react-three/drei';
 import { MAC_PX_H, MAC_PX_W, PHONE_PX_H, PHONE_PX_W } from './landingScreenSizes';
 import * as THREE from 'three';
@@ -216,12 +216,17 @@ const Rig: React.FC<SceneProps> = ({ laptopOverlay, phoneOverlay, narrow, device
     g.rotation.x += (targetX - g.rotation.x) * 0.05;
   });
 
-  const showLaptop = shown === 'laptop' && !narrow;
+  const size = useThree((st) => st.size);
+  // Em telas estreitas o notebook e enquadrado para caber na largura do palco.
+  const laptopScale = narrow
+    ? Math.min(LAPTOP_ZOOM, (VISIBLE_H * (size.width / Math.max(1, size.height)) * NARROW_FILL) / LAPTOP_BODY_W)
+    : LAPTOP_ZOOM;
+  const showLaptop = shown === 'laptop';
   return (
     <group ref={tilt}>
       <group ref={swap}>
         {showLaptop ? (
-          <group position={[0, -0.95, 0.2]} scale={LAPTOP_ZOOM}>
+          <group position={narrow ? [0, NARROW_LAPTOP_Y, 0.2] : [0, -0.95, 0.2]} scale={laptopScale}>
             <MacBook overlay={laptopOverlay} />
           </group>
         ) : (
@@ -239,6 +244,11 @@ const Rig: React.FC<SceneProps> = ({ laptopOverlay, phoneOverlay, narrow, device
 };
 
 const LAPTOP_ZOOM = 1.14;
+// Altura visivel do plano z=0 com a camera (z 8.2, fov 30) e largura do notebook (escala 1).
+const VISIBLE_H = 2 * 8.2 * Math.tan((15 * Math.PI) / 180);
+const LAPTOP_BODY_W = 4.9;
+const NARROW_FILL = 0.94;
+const NARROW_LAPTOP_Y = -0.72;
 
 const LandingDevicesScene: React.FC<SceneProps> = (props) => (
   <Canvas
@@ -257,7 +267,13 @@ const LandingDevicesScene: React.FC<SceneProps> = (props) => (
         <Lightformer form="ring" intensity={2} position={[0, -2, 6]} scale={4} />
       </Environment>
       <Rig {...props} />
-      <ContactShadows position={[0, -1.35, 0]} opacity={0.4} scale={14} blur={2.6} far={4} />
+      <ContactShadows
+        position={[0, props.narrow && props.device === 'laptop' ? -1.4 : -1.35, 0]}
+        opacity={props.narrow ? 0.18 : 0.4}
+        scale={props.narrow ? 4.2 : 14}
+        blur={2.6}
+        far={4}
+      />
     </Suspense>
   </Canvas>
 );
